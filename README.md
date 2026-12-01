@@ -9,7 +9,7 @@ It's one Swift file. You don't need Xcode, dependencies or an Apple developer ac
 ## Features
 
 - **Lives in the menu bar.** Click the clock icon to open the panel, and click anywhere else to close it.
-- **Live countdown in the menu bar.** While a shift is running, the time left shows next to the icon (for example `3:42`). After 8 hours it changes to a checkmark and shows overtime (for example `+0:15`).
+- **Live countdown in the menu bar.** While a shift is running, the time left shows next to the icon (for example `3:42`). After 8 hours the icon lights up as a **green checkmark** and the overtime shows (for example `+0:15`).
 - **Two ways to enter time:**
   - **Check-in time:** the time you started work (read as IST).
   - **Worked so far:** how long you've already worked. The app counts on from the moment you type it.

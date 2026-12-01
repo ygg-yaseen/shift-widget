@@ -262,12 +262,28 @@ struct ShiftWidgetApp: App {
 /// Icon in the menu bar, plus a short remaining time once a shift is running.
 struct MenuBarLabel: View {
     @ObservedObject var model: ShiftModel
+
+    /// Menu bar icons are drawn as monochrome templates by default, so the
+    /// green version is built as an NSImage with isTemplate turned off.
+    static let greenIcon: NSImage = {
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.systemGreen]))
+        let image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Shift complete")?
+            .withSymbolConfiguration(config) ?? NSImage()
+        image.isTemplate = false
+        return image
+    }()
     var body: some View {
         if let r = model.remaining, r.isFinite, abs(r) < 1e9 {
             let total = Int(abs(r)) / 60
             let text = String(format: "%@%d:%02d", r < 0 ? "+" : "", total / 60, total % 60)
-            Label(text, systemImage: r <= 0 ? "checkmark.circle" : "clock")
-                .labelStyle(.titleAndIcon)
+            if r <= 0 {
+                // Shift done: a full-colour (non-template) icon, so macOS keeps the green.
+                Label { Text(text) } icon: { Image(nsImage: Self.greenIcon) }
+                    .labelStyle(.titleAndIcon)
+            } else {
+                Label(text, systemImage: "clock").labelStyle(.titleAndIcon)
+            }
         } else {
             Image(systemName: "clock")
         }
