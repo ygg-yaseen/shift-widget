@@ -1,0 +1,256 @@
+import SwiftUI
+import AppKit
+
+// MARK: - Time helpers (everything shown in IST)
+
+let IST = TimeZone(identifier: "Asia/Kolkata")!
+let shiftSeconds: TimeInterval = 8 * 3600
+
+var istCalendar: Calendar = {
+    var c = Calendar(identifier: .gregorian)
+    c.timeZone = IST
+    return c
+}()
+
+func istFormatter(_ format: String) -> DateFormatter {
+    let f = DateFormatter()
+    f.timeZone = IST
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = format
+    return f
+}
+let timeFmt = istFormatter("h:mm a")
+let timeSecFmt = istFormatter("h:mm:ss a")
+let dayFmt = istFormatter("EEE, d MMM")
+
+/// "3:20", "3h 20m", "3h", "45m", "3.5", "200m" -> seconds
+func parseDuration(_ raw: String) -> TimeInterval? {
+    let s = raw.lowercased().trimmingCharacters(in: .whitespaces)
+    if s.isEmpty { return nil }
+    if s.contains(":") {
+        let p = s.split(separator: ":").map { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard p.count == 2, let h = p[0], let m = p[1] else { return nil }
+        return h * 3600 + m * 60
+    }
+    if s.contains("h") || s.contains("m") {
+        var total: TimeInterval = 0
+        var num = ""
+        var matched = false
+        for ch in s {
+            if ch.isNumber || ch == "." { num.append(ch) }
+            else if ch == "h", let v = Double(num) { total += v * 3600; num = ""; matched = true }
+            else if ch == "m", let v = Double(num) { total += v * 60; num = ""; matched = true }
+        }
+        if let v = Double(num), !num.isEmpty { total += v * 60 } // "3h 20" -> 20 min
+        return matched ? total : nil
+    }
+    if let v = Double(s) { return v * 3600 } // plain number = hours
+    return nil
+}
+
+/// "9:30", "09:30 am", "9:30pm", "930", "21:15" -> today's date at that IST time
+func parseClock(_ raw: String, now: Date) -> Date? {
+    var s = raw.lowercased().replacingOccurrences(of: " ", with: "").replacingOccurrences(of: ".", with: "")
+    var pm = false, am = false
+    if s.hasSuffix("pm") { pm = true; s.removeLast(2) }
+    else if s.hasSuffix("am") { am = true; s.removeLast(2) }
+    var h = 0, m = 0
+    if s.contains(":") {
+        let p = s.split(separator: ":")
+        guard p.count == 2, let hh = Int(p[0]), let mm = Int(p[1]) else { return nil }
+        h = hh; m = mm
+    } else if let n = Int(s) {
+        if s.count <= 2 { h = n } else { h = n / 100; m = n % 100 }
+    } else { return nil }
+    if pm && h < 12 { h += 12 }
+    if am && h == 12 { h = 0 }
+    guard (0...23).contains(h), (0...59).contains(m) else { return nil }
+    var d = istCalendar.dateComponents([.year, .month, .day], from: now)
+    d.hour = h; d.minute = m; d.second = 0
+    return istCalendar.date(from: d)
+}
+
+func fmtDuration(_ t: TimeInterval, seconds: Bool = false) -> String {
+    let total = Int(abs(t).rounded(.down))
+    let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+    return seconds ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%dh %02dm", h, m)
+}
+
+// MARK: - Model
+
+enum InputMode: String, CaseIterable { case checkIn = "Check-in time", worked = "Worked so far" }
+
+final class ShiftModel: ObservableObject {
+    @AppStorage("mode") var modeRaw = InputMode.checkIn.rawValue
+    @AppStorage("checkInText") var checkInText = ""
+    @AppStorage("workedText") var workedText = ""
+    @AppStorage("workedEnteredAt") var workedEnteredAt: Double = 0
+    @AppStorage("leaveText") var leaveText = ""
+
+    @Published var now = Date()
+    private var timer: Timer?
+
+    init() {
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.now = Date()
+        }
+    }
+
+    var mode: InputMode {
+        get { InputMode(rawValue: modeRaw) ?? .checkIn }
+        set { modeRaw = newValue.rawValue; objectWillChange.send() }
+    }
+
+    var leave: TimeInterval { min(parseDuration(leaveText) ?? 0, shiftSeconds) }
+    var required: TimeInterval { max(shiftSeconds - leave, 0) }
+
+    /// The (virtual) moment the shift started, so worked = now - start.
+    var start: Date? {
+        switch mode {
+        case .checkIn:
+            return parseClock(checkInText, now: now)
+        case .worked:
+            guard let w = parseDuration(workedText), workedEnteredAt > 0 else { return nil }
+            return Date(timeIntervalSince1970: workedEnteredAt).addingTimeInterval(-w)
+        }
+    }
+
+    var worked: TimeInterval? { start.map { max(now.timeIntervalSince($0), 0) } }
+    var remaining: TimeInterval? { worked.map { required - $0 } }
+    var checkout: Date? { start.map { $0.addingTimeInterval(required) } }
+    var progress: Double { guard let w = worked, required > 0 else { return 0 }; return min(w / required, 1) }
+}
+
+// MARK: - UI
+
+struct Field: View {
+    let label: String
+    let placeholder: String
+    @Binding var text: String
+    var valid: Bool
+    var body: some View {
+        HStack {
+            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 70, alignment: .leading)
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13, design: .rounded))
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
+                .overlay(RoundedRectangle(cornerRadius: 6)
+                    .stroke(valid ? Color.clear : Color.red.opacity(0.6), lineWidth: 1))
+        }
+    }
+}
+
+struct ContentView: View {
+    @ObservedObject var model: ShiftModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Header
+            HStack {
+                Image(systemName: "clock.badge.checkmark").foregroundStyle(.tint)
+                Text("8h Shift").font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Text("IST \(timeSecFmt.string(from: model.now))")
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Quit ShiftWidget")
+            }
+
+            Picker("", selection: Binding(get: { model.mode }, set: { model.mode = $0 })) {
+                ForEach(InputMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+
+            if model.mode == .checkIn {
+                Field(label: "Checked in", placeholder: "e.g. 9:30 am (IST)",
+                      text: $model.checkInText,
+                      valid: model.checkInText.isEmpty || parseClock(model.checkInText, now: model.now) != nil)
+            } else {
+                Field(label: "Worked", placeholder: "e.g. 3h 20m or 3:20",
+                      text: Binding(get: { model.workedText },
+                                    set: { model.workedText = $0; model.workedEnteredAt = Date().timeIntervalSince1970 }),
+                      valid: model.workedText.isEmpty || parseDuration(model.workedText) != nil)
+            }
+            Field(label: "Leave", placeholder: "hours, e.g. 2 or 1h 30m",
+                  text: $model.leaveText,
+                  valid: model.leaveText.isEmpty || parseDuration(model.leaveText) != nil)
+
+            Divider()
+
+            if let remaining = model.remaining, let checkout = model.checkout, let worked = model.worked {
+                let done = remaining <= 0
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(done ? "Overtime" : "Remaining")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    Text(fmtDuration(remaining, seconds: true))
+                        .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(done ? Color.green : Color.primary)
+                }
+                ProgressView(value: model.progress).tint(done ? .green : .accentColor)
+                HStack {
+                    stat("Checkout at", timeFmt.string(from: checkout), highlight: true)
+                    Spacer()
+                    stat("Worked", fmtDuration(worked))
+                    Spacer()
+                    stat("Required", fmtDuration(model.required))
+                }
+                if done {
+                    Label("You can check out now", systemImage: "checkmark.seal.fill")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.green)
+                }
+            } else {
+                Text(model.mode == .checkIn ? "Enter your check-in time to start."
+                                            : "Enter how long you've worked so far.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 60)
+            }
+            Text(dayFmt.string(from: model.now) + " · times in IST")
+                .font(.system(size: 10)).foregroundStyle(.tertiary)
+        }
+        .padding(14)
+        .frame(width: 300)
+    }
+
+    func stat(_ title: String, _ value: String, highlight: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 10)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: highlight ? 15 : 13, weight: highlight ? .bold : .medium,
+                                     design: .rounded).monospacedDigit())
+        }
+    }
+
+}
+
+// MARK: - Menu bar app
+
+@main
+struct ShiftWidgetApp: App {
+    @StateObject private var model = ShiftModel()
+
+    var body: some Scene {
+        MenuBarExtra {
+            ContentView(model: model)
+        } label: {
+            MenuBarLabel(model: model)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+/// Icon in the menu bar, plus a short remaining time once a shift is running.
+struct MenuBarLabel: View {
+    @ObservedObject var model: ShiftModel
+    var body: some View {
+        if let r = model.remaining {
+            let total = Int(abs(r)) / 60
+            let text = String(format: "%@%d:%02d", r < 0 ? "+" : "", total / 60, total % 60)
+            Label(text, systemImage: r <= 0 ? "checkmark.circle" : "clock")
+                .labelStyle(.titleAndIcon)
+        } else {
+            Image(systemName: "clock")
+        }
+    }
+}
