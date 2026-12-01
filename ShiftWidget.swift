@@ -23,12 +23,28 @@ let timeFmt = istFormatter("h:mm a")
 let timeSecFmt = istFormatter("h:mm:ss a")
 let dayFmt = istFormatter("EEE, d MMM")
 
-/// "3:20", "3h 20m", "3h", "45m", "3.5", "200m" -> seconds
+/// Longest duration accepted from user input.
+let maxInputSeconds: TimeInterval = 24 * 3600
+
+/// "3:20", "3h 20m", "3h", "45m", "3.5", "200m" -> seconds.
+/// Returns nil for anything that isn't a finite value between 0 and 24h,
+/// so odd input (inf, nan, 1e300, negatives) can't crash or skew the maths.
 func parseDuration(_ raw: String) -> TimeInterval? {
+    guard let t = parseDurationUnchecked(raw), t.isFinite, (0...maxInputSeconds).contains(t) else { return nil }
+    return t
+}
+
+/// Accepts only plain decimal numbers like "3" or "3.5" (no exponents, inf, nan or signs).
+func plainNumber(_ s: String) -> Double? {
+    guard !s.isEmpty, s.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }) else { return nil }
+    return Double(s)
+}
+
+private func parseDurationUnchecked(_ raw: String) -> TimeInterval? {
     let s = raw.lowercased().trimmingCharacters(in: .whitespaces)
     if s.isEmpty { return nil }
     if s.contains(":") {
-        let p = s.split(separator: ":").map { Double($0.trimmingCharacters(in: .whitespaces)) }
+        let p = s.split(separator: ":").map { plainNumber($0.trimmingCharacters(in: .whitespaces)) }
         guard p.count == 2, let h = p[0], let m = p[1] else { return nil }
         return h * 3600 + m * 60
     }
@@ -38,13 +54,15 @@ func parseDuration(_ raw: String) -> TimeInterval? {
         var matched = false
         for ch in s {
             if ch.isNumber || ch == "." { num.append(ch) }
-            else if ch == "h", let v = Double(num) { total += v * 3600; num = ""; matched = true }
-            else if ch == "m", let v = Double(num) { total += v * 60; num = ""; matched = true }
+            else if ch == "h", let v = plainNumber(num) { total += v * 3600; num = ""; matched = true }
+            else if ch == "m", let v = plainNumber(num) { total += v * 60; num = ""; matched = true }
+            else if ch == " " { continue }
+            else { return nil } // unexpected character, e.g. "1e3h" or "2x"
         }
-        if let v = Double(num), !num.isEmpty { total += v * 60 } // "3h 20" -> 20 min
+        if let v = plainNumber(num) { total += v * 60 } // "3h 20" -> 20 min
         return matched ? total : nil
     }
-    if let v = Double(s) { return v * 3600 } // plain number = hours
+    if let v = plainNumber(s) { return v * 3600 } // plain number = hours
     return nil
 }
 
@@ -71,6 +89,7 @@ func parseClock(_ raw: String, now: Date) -> Date? {
 }
 
 func fmtDuration(_ t: TimeInterval, seconds: Bool = false) -> String {
+    guard t.isFinite, abs(t) < 1e9 else { return "--" }
     let total = Int(abs(t).rounded(.down))
     let h = total / 3600, m = (total % 3600) / 60, s = total % 60
     return seconds ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%dh %02dm", h, m)
@@ -244,7 +263,7 @@ struct ShiftWidgetApp: App {
 struct MenuBarLabel: View {
     @ObservedObject var model: ShiftModel
     var body: some View {
-        if let r = model.remaining {
+        if let r = model.remaining, r.isFinite, abs(r) < 1e9 {
             let total = Int(abs(r)) / 60
             let text = String(format: "%@%d:%02d", r < 0 ? "+" : "", total / 60, total % 60)
             Label(text, systemImage: r <= 0 ? "checkmark.circle" : "clock")
