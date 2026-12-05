@@ -34,6 +34,31 @@ It's one Swift file. You don't need Xcode, dependencies or an Apple developer ac
 
 ## Install
 
+### With Homebrew (recommended)
+
+```bash
+brew tap ygg-yaseen/tap
+brew trust --formula ygg-yaseen/tap/shift-widget   # Homebrew asks you to trust third-party formulas once
+brew install shift-widget
+shift-widget                                       # opens the app in your menu bar
+```
+
+The formula builds the app from source on your Mac, so you need the Xcode Command Line Tools (`xcode-select --install`).
+
+Start it automatically at login:
+
+```bash
+brew services start shift-widget
+```
+
+Update to the latest version:
+
+```bash
+brew update && brew upgrade shift-widget
+```
+
+### From source
+
 ```bash
 git clone https://github.com/ygg-yaseen/shift-widget.git
 cd shift-widget
@@ -41,9 +66,9 @@ cd shift-widget
 open ~/Applications/ShiftWidget.app
 ```
 
-`build.sh` compiles `ShiftWidget.swift`, puts it into a `ShiftWidget.app` bundle, signs it ad-hoc and copies it to `~/Applications`.
+`build.sh` compiles `ShiftWidget.swift`, puts it into a `ShiftWidget.app` bundle with `Info.plist`, signs it ad-hoc and copies it to `~/Applications`. Running `./build.sh <dir>` builds into `<dir>` only and skips the copy.
 
-### Start at login
+### Start at login (source install)
 
 Open **System Settings → General → Login Items**, click **+**, and choose `~/Applications/ShiftWidget.app`.
 
@@ -96,6 +121,7 @@ All times are formatted with `TimeZone(identifier: "Asia/Kolkata")`. Check-in ti
 ```
 shift-widget/
 ├── ShiftWidget.swift   # The whole app: parsing, model, SwiftUI views, MenuBarExtra
+├── Info.plist          # App bundle metadata (name, version, menu-bar-only)
 ├── build.sh            # Compiles, bundles, ad-hoc signs and installs to ~/Applications
 └── README.md
 ```
@@ -110,7 +136,14 @@ Rebuild with `./build.sh` after any change.
 
 ## Uninstall
 
-Quit the app, then:
+Quit the app, then for a Homebrew install:
+
+```bash
+brew services stop shift-widget
+brew uninstall shift-widget
+```
+
+For a source install:
 
 ```bash
 rm -rf ~/Applications/ShiftWidget.app

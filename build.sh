@@ -1,26 +1,21 @@
 #!/bin/zsh
-# Builds ShiftWidget.app and installs it to ~/Applications
+# Builds ShiftWidget.app.
+#   ./build.sh            build and install to ~/Applications
+#   ./build.sh <dir>      build into <dir>/ShiftWidget.app only (used by the Homebrew formula)
 set -e
 cd "$(dirname "$0")"
-APP="ShiftWidget.app"
+OUT="${1:-.}"
+APP="$OUT/ShiftWidget.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 swiftc -O -parse-as-library -o "$APP/Contents/MacOS/ShiftWidget" ShiftWidget.swift
-cat > "$APP/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>ShiftWidget</string>
-  <key>CFBundleIdentifier</key><string>local.shiftwidget</string>
-  <key>CFBundleExecutable</key><string>ShiftWidget</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>LSUIElement</key><true/>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
-</dict></plist>
-EOF
+cp Info.plist "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
-mkdir -p ~/Applications
-rm -rf ~/Applications/"$APP"
-cp -R "$APP" ~/Applications/
-echo "Installed to ~/Applications/$APP"
+if [[ -z "$1" ]]; then
+  mkdir -p ~/Applications
+  rm -rf ~/Applications/ShiftWidget.app
+  cp -R "$APP" ~/Applications/
+  echo "Installed to ~/Applications/ShiftWidget.app"
+else
+  echo "Built $APP"
+fi
