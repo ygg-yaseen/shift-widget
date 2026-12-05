@@ -105,6 +105,10 @@ final class ShiftModel: ObservableObject {
     @AppStorage("workedText") var workedText = ""
     @AppStorage("workedEnteredAt") var workedEnteredAt: Double = 0
     @AppStorage("leaveText") var leaveText = ""
+    /// Check-in tab: when you checked out (seconds since 1970), 0 = still checked in.
+    @AppStorage("checkedOutAt") var checkedOutAt: Double = 0
+    /// Worked-so-far tab: whether the clock is counting (checked in) or paused (checked out).
+    @AppStorage("workedRunning") var workedRunning = true
 
     @Published var now = Date()
     private var timer: Timer?
@@ -123,21 +127,81 @@ final class ShiftModel: ObservableObject {
     var leave: TimeInterval { min(parseDuration(leaveText) ?? 0, shiftSeconds) }
     var required: TimeInterval { max(shiftSeconds - leave, 0) }
 
-    /// The (virtual) moment the shift started, so worked = now - start.
-    var start: Date? {
+    // MARK: Check-in tab
+
+    var checkInDate: Date? { parseClock(checkInText, now: now) }
+
+    /// When you checked out, if it belongs to the current check-in
+    /// (a check-out from an earlier day is ignored).
+    var checkedOutDate: Date? {
+        guard checkedOutAt > 0, let start = checkInDate else { return nil }
+        let d = Date(timeIntervalSince1970: checkedOutAt)
+        return d >= start ? d : nil
+    }
+
+    // MARK: Shared
+
+    /// Checked in and the clock is counting.
+    var isActive: Bool {
         switch mode {
-        case .checkIn:
-            return parseClock(checkInText, now: now)
-        case .worked:
-            guard let w = parseDuration(workedText), workedEnteredAt > 0 else { return nil }
-            return Date(timeIntervalSince1970: workedEnteredAt).addingTimeInterval(-w)
+        case .checkIn: return checkInDate != nil && checkedOutDate == nil
+        case .worked:  return workedRunning && parseDuration(workedText) != nil
         }
     }
 
-    var worked: TimeInterval? { start.map { max(now.timeIntervalSince($0), 0) } }
+    var worked: TimeInterval? {
+        switch mode {
+        case .checkIn:
+            guard let start = checkInDate else { return nil }
+            return max((checkedOutDate ?? now).timeIntervalSince(start), 0)
+        case .worked:
+            guard let w = parseDuration(workedText) else { return nil }
+            guard workedRunning, workedEnteredAt > 0 else { return w }
+            return w + max(now.timeIntervalSince1970 - workedEnteredAt, 0)
+        }
+    }
+
     var remaining: TimeInterval? { worked.map { required - $0 } }
-    var checkout: Date? { start.map { $0.addingTimeInterval(required) } }
+
+    /// When the required time is (or was) reached. In Worked-so-far mode while
+    /// paused, this is when you'd finish if you checked in again right now.
+    var checkout: Date? {
+        switch mode {
+        case .checkIn: return checkInDate.map { $0.addingTimeInterval(required) }
+        case .worked:  return remaining.map { now.addingTimeInterval($0) }
+        }
+    }
+
     var progress: Double { guard let w = worked, required > 0 else { return 0 }; return min(w / required, 1) }
+
+    // MARK: Buttons
+
+    func checkIn() {
+        let t = Date()
+        switch mode {
+        case .checkIn:
+            checkInText = timeFmt.string(from: t)
+            checkedOutAt = 0
+        case .worked:
+            if parseDuration(workedText) == nil { workedText = fmtDuration(0) }
+            workedEnteredAt = t.timeIntervalSince1970
+            workedRunning = true
+        }
+        objectWillChange.send()
+    }
+
+    func checkOut() {
+        let t = Date()
+        switch mode {
+        case .checkIn:
+            checkedOutAt = t.timeIntervalSince1970
+        case .worked:
+            if let w = worked { workedText = fmtDuration(w) } // bank the time worked so far
+            workedEnteredAt = t.timeIntervalSince1970
+            workedRunning = false
+        }
+        objectWillChange.send()
+    }
 }
 
 // MARK: - UI
@@ -193,6 +257,7 @@ struct ContentView: View {
                                     set: { model.workedText = $0; model.workedEnteredAt = Date().timeIntervalSince1970 }),
                       valid: model.workedText.isEmpty || parseDuration(model.workedText) != nil)
             }
+            checkButtons
             Field(label: "Leave", placeholder: "hours, e.g. 2 or 1h 30m",
                   text: $model.leaveText,
                   valid: model.leaveText.isEmpty || parseDuration(model.leaveText) != nil)
@@ -216,13 +281,14 @@ struct ContentView: View {
                     Spacer()
                     stat("Required", fmtDuration(model.required))
                 }
-                if done {
+                if done && model.isActive {
                     Label("You can check out now", systemImage: "checkmark.seal.fill")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(.green)
                 }
             } else {
-                Text(model.mode == .checkIn ? "Enter your check-in time to start."
-                                            : "Enter how long you've worked so far.")
+                Text(model.mode == .checkIn ? "Press Check in, or type your check-in time."
+                                            : "Press Check in to start counting, or type how long you've worked.")
+                    .multilineTextAlignment(.center)
                     .font(.system(size: 12)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 60)
             }
@@ -231,6 +297,42 @@ struct ContentView: View {
         }
         .padding(14)
         .frame(width: 300)
+    }
+
+    /// Check in / Check out buttons, shown in both tabs, plus what state you're in.
+    var checkButtons: some View {
+        HStack(spacing: 8) {
+            Button { model.checkIn() } label: {
+                Label("Check in", systemImage: "arrow.right.circle.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).tint(.green)
+            .disabled(model.isActive)
+
+            Button { model.checkOut() } label: {
+                Label("Check out", systemImage: "stop.circle.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).tint(.red)
+            .disabled(!model.isActive)
+        }
+        .controlSize(.large)
+        .padding(.leading, 78) // line up with the text fields
+        .background(alignment: .leading) {
+            Text(statusText).font(.system(size: 10, weight: .medium))
+                .foregroundStyle(model.isActive ? Color.green : Color.secondary)
+                .frame(width: 72, alignment: .leading)
+        }
+    }
+
+    var statusText: String {
+        switch model.mode {
+        case .checkIn:
+            if let out = model.checkedOutDate { return "Out at\n" + timeFmt.string(from: out) }
+            if let start = model.checkInDate { return "In since\n" + timeFmt.string(from: start) }
+            return "Not\nchecked in"
+        case .worked:
+            if model.isActive { return "Counting" }
+            return model.worked == nil ? "Not\nchecked in" : "Paused"
+        }
     }
 
     func stat(_ title: String, _ value: String, highlight: Bool = false) -> some View {

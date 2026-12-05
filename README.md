@@ -13,6 +13,9 @@ It's one Swift file. You don't need Xcode, dependencies or an Apple developer ac
 - **Two ways to enter time:**
   - **Check-in time:** the time you started work (read as IST).
   - **Worked so far:** how long you've already worked. The app counts on from the moment you type it.
+- **Check in / Check out buttons** in both tabs:
+  - *Check-in time* tab: **Check in** fills in the current IST time. **Check out** stops the clock and records when you left.
+  - *Worked so far* tab: **Check in** starts or resumes counting. **Check out** pauses it and saves the time worked so far, which is handy for breaks.
 - **Leave hours:** whatever leave you enter is taken off the 8-hour shift. For example, 2h of leave means you need 6h that day.
 - **Checkout time:** the exact IST time you can leave.
 - **Progress bar**, plus *Worked* and *Required* totals.
@@ -52,8 +55,8 @@ After you change the source, quit the running app (⏻ button in the panel) and 
 
 1. Click the **clock icon** in the menu bar.
 2. Choose a mode with the switch at the top:
-   - **Check-in time**: type when you started.
-   - **Worked so far**: type how long you've worked.
+   - **Check-in time**: press **Check in** when you arrive, or type when you started. Press **Check out** when you leave.
+   - **Worked so far**: press **Check in** to start counting, or type how long you've worked. Press **Check out** to pause (for a break) and **Check in** again to resume.
 3. If you took leave today, type it in **Leave**.
 4. Read the countdown, the **Checkout at** time and your progress.
 
