@@ -257,10 +257,10 @@ struct ContentView: View {
                                     set: { model.workedText = $0; model.workedEnteredAt = Date().timeIntervalSince1970 }),
                       valid: model.workedText.isEmpty || parseDuration(model.workedText) != nil)
             }
-            checkButtons
             Field(label: "Leave", placeholder: "hours, e.g. 2 or 1h 30m",
                   text: $model.leaveText,
                   valid: model.leaveText.isEmpty || parseDuration(model.leaveText) != nil)
+            checkCard
 
             Divider()
 
@@ -299,39 +299,56 @@ struct ContentView: View {
         .frame(width: 300)
     }
 
-    /// Check in / Check out buttons, shown in both tabs, plus what state you're in.
-    var checkButtons: some View {
-        HStack(spacing: 8) {
-            Button { model.checkIn() } label: {
-                Label("Check in", systemImage: "arrow.right.circle.fill").frame(maxWidth: .infinity)
+    /// Status card with a single action button: Check in when you're out,
+    /// Check out when you're in. Shown in both tabs.
+    var checkCard: some View {
+        let st = status
+        return HStack(spacing: 10) {
+            Circle().fill(st.color).frame(width: 8, height: 8)
+                .shadow(color: st.color.opacity(model.isActive ? 0.8 : 0), radius: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(st.title).font(.system(size: 12, weight: .semibold))
+                Text(st.detail).font(.system(size: 11)).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.85)
             }
-            .buttonStyle(.borderedProminent).tint(.green)
-            .disabled(model.isActive)
-
-            Button { model.checkOut() } label: {
-                Label("Check out", systemImage: "stop.circle.fill").frame(maxWidth: .infinity)
+            Spacer(minLength: 8)
+            if model.isActive {
+                Button { model.checkOut() } label: {
+                    Label("Check out", systemImage: "stop.fill")
+                }
+                .buttonStyle(PillButton(color: .red))
+                .help(model.mode == .worked ? "Check out: pause and save the time worked" : "Check out now")
+            } else {
+                Button { model.checkIn() } label: {
+                    Label("Check in", systemImage: "play.fill")
+                }
+                .buttonStyle(PillButton(color: .green))
+                .help("Check in now")
             }
-            .buttonStyle(.borderedProminent).tint(.red)
-            .disabled(!model.isActive)
         }
-        .controlSize(.large)
-        .padding(.leading, 78) // line up with the text fields
-        .background(alignment: .leading) {
-            Text(statusText).font(.system(size: 10, weight: .medium))
-                .foregroundStyle(model.isActive ? Color.green : Color.secondary)
-                .frame(width: 72, alignment: .leading)
-        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(st.color.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(st.color.opacity(0.25), lineWidth: 1))
+        .animation(.easeInOut(duration: 0.15), value: model.isActive)
     }
 
-    var statusText: String {
+    var status: (title: String, detail: String, color: Color) {
         switch model.mode {
         case .checkIn:
-            if let out = model.checkedOutDate { return "Out at\n" + timeFmt.string(from: out) }
-            if let start = model.checkInDate { return "In since\n" + timeFmt.string(from: start) }
-            return "Not\nchecked in"
+            if let out = model.checkedOutDate {
+                return ("Checked out", "at " + timeFmt.string(from: out), .orange)
+            }
+            if let start = model.checkInDate {
+                return ("Checked in", "since " + timeFmt.string(from: start), .green)
+            }
+            return ("Not checked in", "Press Check in when you start", .gray)
         case .worked:
-            if model.isActive { return "Counting" }
-            return model.worked == nil ? "Not\nchecked in" : "Paused"
+            if model.isActive {
+                let since = Date(timeIntervalSince1970: model.workedEnteredAt)
+                return ("Counting", "since " + timeFmt.string(from: since), .green)
+            }
+            if let w = model.worked { return ("Paused", fmtDuration(w) + " worked so far", .orange) }
+            return ("Not started", "Press Check in to start counting", .gray)
         }
     }
 
@@ -343,6 +360,22 @@ struct ContentView: View {
         }
     }
 
+}
+
+/// Solid capsule button with white text that never truncates.
+struct PillButton: ButtonStyle {
+    let color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .labelStyle(.titleAndIcon)
+            .foregroundStyle(.white)
+            .fixedSize()
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Capsule().fill(color.opacity(configuration.isPressed ? 0.7 : 0.95)))
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .contentShape(Capsule())
+    }
 }
 
 // MARK: - Menu bar app
